@@ -1,0 +1,42 @@
+{
+  "request": "request-02.json",
+  "httpStatuses": [],
+  "streamEventCount": 11,
+  "message": {
+    "role": "assistant",
+    "content": [
+      {
+        "type": "toolCall",
+        "id": "call_b50422bf27b2477b8b844f5c6b581563|fc_08ebbbe51707f84d016b1fa52b7a3c87d0837653258bb49de1",
+        "name": "mcp__release_lab__git_diff",
+        "arguments": {}
+      }
+    ],
+    "api": "openai-codex-responses",
+    "provider": "openai-codex",
+    "model": "gpt-6.2-sol",
+    "providerThinkingLevel": "medium",
+    "usage": {
+      "input": 375,
+      "output": 20,
+      "cacheRead": 1536,
+      "cacheWrite": 0,
+      "reasoning": 0,
+      "totalTokens": 1931,
+      "cost": {
+        "input": 0.00075,
+        "output": 0.0002,
+        "cacheRead": 0.00015360000000000002,
+        "cacheWrite": 0,
+        "total": 0.0011036,
+        "totalFromProvider": false
+      }
+    },
+    "stopReason": "toolUse",
+    "timestamp": 1797236009781,
+    "responseId": "resp_08ebbbe51707f84d016b1fa52a948087d0b5ae3f6eae96a08e",
+    "rawStopReason": "completed",
+    "durationMs": 1683,
+    "thinkingLevel": "medium"
+  }
+}

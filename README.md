@@ -34,7 +34,7 @@ pi --no-extensions -e builtin:mcp -e .pi/extensions/release-lab.ts \
 
 不采集认证请求头，也不是传输层抓包。
 
-这些文件可能包含提示词、对话和 Git diff，原始采集不入 Git。仓库提供 [logs/samples/](logs/samples/) 下的一次完整检查的脱敏学习样例。若不想保存请求、响应和流式正文，在启动 Pi 前设置 `RELEASE_LAB_LOG_REQUESTS=0`；时间线仍会记录请求次数。
+这些文件可能包含提示词、对话和 Git diff。新生成的原始日志默认由 `.gitignore` 排除。本私有仓库保留指定历史日志；学习时建议先看 [logs/samples/](logs/samples/) 下的脱敏副本。若不想保存请求、响应和流式正文，在启动 Pi 前设置 `RELEASE_LAB_LOG_REQUESTS=0`；时间线仍会记录请求次数。
 
 ## 如何读这套代码
 
