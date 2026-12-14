@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Release Lab 设计文档：从天气工具到发布前检查助手</title>
+<style>
+:root{color-scheme:light;--ink:#17283a;--muted:#43576a;--line:#d9e3ed;--blue:#124b8a;--wash:#edf5ff;--paper:#fff;--bg:#f4f7fa}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.75 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}main{max-width:940px;margin:auto;padding:24px 20px 48px}header,section,nav{background:var(--paper);padding:24px 32px;border:1px solid var(--line);border-radius:14px;margin:0 0 18px}header{background:linear-gradient(125deg,#e5f1ff,#fff)}h1,h2,h3{line-height:1.35;margin:0 0 .65em}h1{font-size:clamp(28px,5vw,43px)}h2{font-size:25px}h3{font-size:19px;margin-top:1.25em}p{margin:.6em 0}a{color:var(--blue);text-underline-offset:.18em}code,pre{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}code{overflow-wrap:anywhere;padding:1px 4px;border-radius:4px;background:#eaf1f8;font-size:.92em}pre{overflow:auto;padding:14px 16px;border-radius:8px;background:#142940;color:#f5f9ff;font-size:.88em;line-height:1.55}pre code{padding:0;background:transparent;overflow-wrap:normal}ol,ul{padding-left:1.45em}li{margin:.35em 0}.eyebrow{font-size:.85em;font-weight:750;letter-spacing:.07em;color:var(--blue);margin-bottom:.5em}.note{border-left:4px solid #3777be;background:var(--wash);padding:10px 14px;border-radius:0 7px 7px 0;margin:14px 0}.muted,footer{color:var(--muted)}.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.card{padding:14px;background:var(--wash);border-radius:8px}.card strong{display:block;font-size:1.08em}.table-wrap{overflow-x:auto}table{border-collapse:collapse;width:100%}th,td{text-align:left;vertical-align:top;border-bottom:1px solid var(--line);padding:9px 11px}th{background:var(--wash)}nav ul{display:flex;flex-wrap:wrap;gap:4px 24px;margin:0;padding:0;list-style:none}@media(max-width:620px){main{padding:12px}header,section,nav{padding:18px}.grid{grid-template-columns:1fr}}@media print{body{background:#fff}main{padding:0}section{border-radius:0}h2,h3{break-after:avoid}pre{white-space:pre-wrap;background:#eef2f7;color:#17283a}nav{display:none}}
+</style>
+</head>
+<body><main>
+<header>
+<div class="eyebrow">PI 扩展入门 · RELEASE LAB</div>
+<h1>一个发布前检查助手<br>是怎么跑起来的？</h1>
+<p>从你已经见过的天气 Demo 出发，按下 <code>/release-check</code>，跟着一条请求走完：加载规则、调用工具、查看结果、确认保存。</p>
+<p class="muted">先看第 1～3 节，再开终端动手。代码可以等看懂流程后再读。</p>
+</header>
+<nav aria-label="目录"><ul><li><a href="#goal">1. 要解决什么</a></li><li><a href="#roles">2. 谁负责什么</a></li><li><a href="#flow">3. 一次完整检查</a></li><li><a href="#flow-code">3A. 流程图逐段对照代码</a></li><li><a href="#source">4. 按路径读代码</a></li><li><a href="#guards">5. 失败怎么处理</a></li><li><a href="#try">6. 自己动手</a></li></ul></nav>
+
+<section id="goal">
+<h2>1. 要解决什么？</h2>
+<p>先想象你准备发布一份代码，想知道「我改了什么？有没有明显风险？还有哪些没验证？」Release Lab 就是做这件事的教学助手。</p>
+<p>它只看项目内生成的 <code>.demo/fixture</code>（一个独立的 Git 样例仓库），不动业务仓库。样例里故意删掉了 <code>amount &lt;= 0</code> 这个判断：原来不允许零金额和负金额，删掉后，这些值可能通过校验。这里不是让助手直接修代码，而是练习让它<strong>找到证据、解释影响、说明不确定性</strong>。</p>
+<div class="note"><strong>第一版的边界：</strong>不改样例代码、不提交、不推送、不部署，也不执行项目测试。「未发现阻断项」不等于允许发版。</div>
+</section>
+
+<section id="roles">
+<h2>2. Extension、Skill、MCP，各负责什么？</h2>
+<div class="grid">
+<div class="card"><strong>Extension · 管流程</strong>注册斜杠命令，显示状态，限制本轮可调用的工具，最后让你预览并确认是否保存。</div>
+<div class="card"><strong>Skill · 教方法</strong>一份 <code>SKILL.md</code>：先查什么、风险怎么写、哪些证据缺失时不能下结论。</div>
+<div class="card"><strong>MCP · 接能力</strong>用统一协议和一个独立的本地进程通信。这里的进程会读 Git 状态和 diff，但不会写 Git。</div>
+</div>
+<h3>用天气 Demo 对照</h3>
+<p>天气 Demo 的 <code>get_weather</code> 由 <code>pi.registerTool()</code> 注册，Pi 在扩展的 <code>execute()</code> 里执行查询。Release Lab 的 Git 工具由 <strong>MCP 服务</strong>声明，Pi 把调用交给单独启动的 Node.js 进程。对模型来说，看到的仍然是<strong>工具名、用途、参数规则</strong>；差别在于谁执行它。</p>
+<p><strong>stdio</strong> 就是用进程的标准输入和标准输出传 MCP 消息：Pi 发出请求，子进程回传结果，不需要开 HTTP 端口。MCP 服务如果要打调试日志，应输出到 stderr，不能混进承载协议消息的 stdout。</p>
+</section>
+
+<section id="flow">
+<h2>3. 一次完整检查是怎么走的？</h2>
+<h3>启动时：工具先被发现</h3>
+<p>Pi 读到项目的 <code>.pi/mcp.json</code> 后，启动 <code>node mcp/server.mjs</code>。建立连接后，Pi 用 <code>tools/list</code> 获取工具定义。配置里的 <code>exposure: direct</code> 使这两个工具在可用时直接声明给模型，不用先搜索工具。Pi 会把服务名加到工具名上：Git 服务里的 <code>git_diff</code> 到模型侧就成为 <code>mcp__release_lab__git_diff</code>。</p>
+<h3>输入命令后：从规则到报告</h3>
+<ol>
+<li><strong>你 → Extension：</strong>输入 <code>/release-check</code>。扩展开始一轮检查，把这条命令转换成 <code>/skill:release-check …</code>，让 Pi 显式展开 Skill，而不是赌模型会不会自己找到它。</li>
+<li><strong>Pi → 模型：</strong>发送展开的规则和任务，并附上可用工具的定义。你没在问题里手写工具名，模型仍然能看到工具有什么用。和天气 Demo 一样，完整请求不止有一条用户消息；工具定义在请求中的具体位置取决于模型适配器。</li>
+<li><strong>模型 → Pi → MCP：</strong>模型输出结构化调用。扩展先用 <code>tool_call</code> 检查它是否属于两个允许的 Git 工具，再由 Pi 用 MCP 的 <code>tools/call</code> 执行。模型不直接运行 Git 命令。</li>
+<li><strong>MCP → Pi → 模型：</strong>Git 状态告诉模型哪些文件变了；diff 告诉它具体删了哪行、加了哪行。扩展用 <code>tool_execution_end</code> 记录成功、失败或截断。Pi 把工具返回交回模型，模型再写报告正文。</li>
+<li><strong>Extension → 你：</strong>在 <code>agent_end</code> 组装报告。输入 <code>/release-report</code> 可以预览；提交预览后还要明确确认，扩展才写入 <code>reports/</code>。</li>
+</ol>
+<pre aria-label="调用链示意"><code>你 ── /release-check ──▶ Pi Extension ── 展开 Skill ──▶ 模型
+                                                        │ 选择工具
+                                                        ▼
+                         Git 样例 ◀── 本地 MCP ◀── Pi 工具执行
+                                      │
+                     模型 ◀── Pi 回传工具结果 ◀──┘
+                       │
+                       └── 检查结论 ──▶ Extension ── 预览／确认／保存</code></pre>
+<div class="note"><strong>两种不同的请求：</strong>「你有哪些工具？」是 Pi 与本地 MCP 进程之间的 <code>tools/list</code>；「这轮有哪些工具可供你选择？」则是 Pi 在<strong>模型 API 请求</strong>中附带的工具定义。这不是同一个请求包。</div>
+</section>
+
+<section id="flow-code">
+<h2>3A. 流程图逐段对照代码</h2>
+<p>以下摘录都标了文件名，省略处用 <code>…</code> 表示，方便你对照实际源码。<strong>Release Lab 负责业务规则和交互；模型请求、Skill 展开、MCP 转发由 Pi 内置实现。</strong>这三处用消息示意，不是假装项目里还有一份 SDK 实现。</p>
+
+<h3>① 你输入命令 → Pi 找到 Extension</h3>
+<p><a href=".pi/extensions/release-lab.ts"><code>.pi/extensions/release-lab.ts</code></a> · 找 <code>registerCommand("release-check"…)</code></p>
+<pre><code>pi.registerCommand("release-check", {
+  description: "用 Release Lab MCP 和 Skill 检查本地样例仓库",
+  async handler(args, ctx) {
+    // … 检查 UI 是否可用、当前是否有任务在跑
+    last = undefined;
+    run = { evidence: new Map(), trace: [] };
+    // … 记下开始事件
+    ctx.ui.setStatus(statusKey, "Release Lab：等待 Git 证据");
+    // … 启动模型回合
+  },
+});</code></pre>
+<p>注册时名字<strong>不带</strong>斜杠；在终端输入时才写 <code>/release-check</code>。Pi 把命令后面的文字交给 <code>args</code>，把终端交互能力放在 <code>ctx.ui</code>。<code>new Map()</code> 是本轮记证据的表：工具名 → 完整、失败或截断。</p>
+
+<h3>② Extension → 展开 Skill → 发给模型</h3>
+<p><a href=".pi/extensions/release-lab.ts"><code>release-lab.ts</code></a> · 同一个命令的 <code>handler</code>（缩短了提示词）</p>
+<pre><code>pi.sendUserMessage(
+  `/skill:release-check ${focus}\n只允许调用 ${STATUS} 和 ${DIFF}。…`,
+  { expandPromptTemplates: true },
+);</code></pre>
+<p><code>focus</code> 是你的检查重点；<code>STATUS</code>、<code>DIFF</code> 是两个工具名常量。<code>expandPromptTemplates: true</code> 让 Pi 识别 <code>/skill:release-check</code> 并展开，而不是把这串斜杠文字原样当作普通问题。</p>
+<p><a href=".pi/skills/release-check/SKILL.md"><code>SKILL.md</code></a> 的规则包括：「先查 Git 状态，再查 diff；测试没跑就写未验证」。<strong>这些是写给模型的操作说明，不会自己执行 Git。</strong>下面是展开后用户消息的示意：</p>
+<pre><code>&lt;skill name="release-check" …&gt;
+先获取文件状态，再检查相对 HEAD 的变更。…
+&lt;/skill&gt;
+检查样例仓库的当前改动。只允许调用两个只读 Git 工具。…</code></pre>
+
+<h3>③ 模型看到工具 → 选一个工具调用</h3>
+<p><a href=".pi/mcp.json"><code>.pi/mcp.json</code></a> 指定本地进程；<a href="mcp/server.mjs"><code>mcp/server.mjs</code></a> 声明工具的使用说明：</p>
+<pre><code>// .pi/mcp.json 中 release_lab 的配置片段
+{
+  "command": "node",
+  "args": ["mcp/server.mjs"],
+  "exposure": "direct"
+}
+
+// mcp/server.mjs（只保留工具列表的关键几行）
+server.setRequestHandler(ListToolsRequestSchema, async () =&gt; ({
+  tools: Object.entries(descriptions).map(([name, description]) =&gt; ({
+    name, description,
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  })),
+}));</code></pre>
+<p>这里的 <code>inputSchema</code> 是参数说明：参数是一个对象，但没有可填字段，所以传 <code>{}</code>。Pi 用 <code>tools/list</code> 发现工具，并把工具定义和任务一起送给模型。模型挑工具时只是生成一条<strong>调用指令</strong>，例如：</p>
+<pre><code>{ "type": "toolCall", "name": "mcp__release_lab__git_diff", "arguments": {} }</code></pre>
+
+<h3>④ Pi 工具执行 → Extension 先检查能不能调用</h3>
+<p><a href=".pi/extensions/release-lab.ts"><code>release-lab.ts</code></a> · <code>tool_call</code>，运行工具之前触发</p>
+<pre><code>pi.on("tool_call", (event, ctx) =&gt; {
+  if (!run) return;
+  if (!required.includes(event.toolName)) {
+    record(`拒绝工具：${event.toolName}`);
+    return { block: true, reason: "Release Lab 只允许两个只读 Git MCP 工具。" };
+  }
+  record(`调用：${event.toolName}`);
+  // … 更新终端状态栏
+});</code></pre>
+<p><code>required</code> 里只有状态和 diff 两个工具。假如模型想调用 Bash，这里会返回 <code>block: true</code>。通过后，<strong>Pi 的内置 MCP 客户端</strong>把带前缀的工具名对应到服务 <code>release_lab</code> 和服务内工具 <code>git_diff</code>，经 stdio 发送下面的消息（示意）：</p>
+<pre><code>{ "jsonrpc": "2.0", "id": 7, "method": "tools/call",
+  "params": { "name": "git_diff", "arguments": {} } }</code></pre>
+
+<h3>⑤ 本地 MCP → Git 样例 → 返回结果</h3>
+<p><a href="mcp/server.mjs"><code>mcp/server.mjs</code></a> · <code>CallToolRequestSchema</code> 和 stdio 连接</p>
+<pre><code>server.setRequestHandler(CallToolRequestSchema, async ({ params }) =&gt; {
+  // … 校验工具名和参数，异常时返回 isError: true
+  const result = inspect(params.name);
+  const text = `complete=${result.complete}\nscope=${result.scope}\n${result.output}`;
+  return { content: [{ type: "text", text }], structuredContent: result };
+});
+await server.connect(new StdioServerTransport());</code></pre>
+<p><code>inspect()</code> 在 <a href="mcp/git.mjs"><code>mcp/git.mjs</code></a> 里。<code>fixture</code> 固定指向 <code>.demo/fixture</code>；下面的数组表示 Git 子命令和各个参数，不是让模型拼一条 Shell 命令：</p>
+<pre><code>const text = git(fixture, status
+  ? ["status", "--porcelain=v1", "--branch", "--untracked-files=all"]
+  : ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--submodule=short", "HEAD", "--"]);</code></pre>
+<p><code>git()</code> 用 <code>spawnSync</code> 运行 Git，把输出变成工具结果。文本第一行的 <code>complete=true</code> 表示本次返回未被本工具截断，<strong>不是「代码没问题」</strong>。</p>
+
+<h3>⑥ Pi 回传结果 → 模型写结论</h3>
+<p><a href=".pi/extensions/release-lab.ts"><code>release-lab.ts</code></a> · <code>tool_execution_end</code>，运行结束后触发</p>
+<pre><code>pi.on("tool_execution_end", (event) =&gt; {
+  if (!run || !required.includes(event.toolName)) return;
+  const ok = event.result.content.some(
+    (c) =&gt; c.type === "text" &amp;&amp; /^complete=true\nscope=/.test(c.text)
+  );
+  const evidence = event.isError ? "失败" : ok ? "完整" : "截断或格式异常";
+  run.evidence.set(event.toolName, evidence);
+  // … 把结果和耗时记进时间线
+});</code></pre>
+<p>这段监听代码<strong>只记状态，不负责发送</strong>。Pi 会自动把工具结果作为与原调用 ID 对应的结果交给模型。以 Codex 请求格式为例，后续请求可能包含这样一项（缩短后的示意）：</p>
+<pre><code>{ "type": "function_call_output", "call_id": "call_example",
+  "output": "complete=true\nscope=tracked-changes-vs-HEAD\n… diff 内容 …" }</code></pre>
+<p>模型看到 diff 中删掉了 <code>amount &lt;= 0</code>，才有证据写出「零金额和负金额可能通过校验」。它不是从工具名猜出的。</p>
+
+<h4 id="pi-tool-result-code">真正负责「Pi 回传工具结果」的内置源码</h4>
+<p>前面那段 <code>tool_execution_end</code> 是 Release Lab 的旁听代码。下面才是负责回传的代码，摘自本机安装的 Pi 1.7.0，行号随版本变化；片段省略了错误处理等分支。路径均相对于 Pi 的安装目录 <code>/opt/homebrew/lib/node_modules/@earendil-works/pi-coding-agent/</code>。</p>
+<ol>
+<li><strong>Pi 先拿到 MCP 服务的响应。</strong> 在 <code>dist/extensions/mcp/tools.js:87</code>，包装后的工具调用会等待 <code>client.callTool()</code>，再把 MCP 的结果转成 Pi 的工具结果格式：
+<pre><code>const client = await options.getClient();
+const result = await client.callTool(tool.name, (params ?? {}), {
+  // … 超时、取消信号、进度回调
+});
+return convertMcpResult(server, tool.name, result, {
+  readableResources: options.readableResources?.(),
+});</code></pre></li>
+<li><strong>Pi 把结果放进对话，再调用一次模型。</strong> 在 <code>node_modules/@earendil-works/pi-agent-core/dist/agent-loop.js:656</code>，<code>createToolResultMessage()</code> 生成一条带原调用 ID 的 <code>toolResult</code> 消息。该文件第 170～175 行把它追加到 <code>currentContext.messages</code>。只要工具流程没有要求终止，循环会再次调用模型；第 265 行的 <code>streamAssistantResponse()</code> 读取的就是这份更新后的消息列表。
+<pre><code>// createToolResultMessage() 返回对象的关键字段
+role: "toolResult",
+toolCallId: finalized.toolCall.id,
+content: finalized.result.content ?? [],
+
+// Agent 循环内：追加结果，下一轮从 context.messages 读取它
+hasMoreToolCalls = !executedToolBatch.terminate;
+for (const result of toolResults) {
+  currentContext.messages.push(result);
+  newMessages.push(result);
+}</code></pre></li>
+<li><strong>Codex 适配器把它翻译成模型 API 格式。</strong> 在 <code>node_modules/@earendil-works/pi-ai/dist/api/openai-responses-shared.js:335</code>，普通函数工具的 <code>toolResult</code> 会被写成 <code>function_call_output</code>。这里的 <code>call_id</code> 用来和模型先前发出的工具调用配对，不是缓存 key。
+<pre><code>const [callId] = msg.toolCallId.split("|");
+const output = convertToolResultOutput(model, msg.content);
+// … 普通函数工具分支
+messages.push({
+  type: "function_call_output",
+  call_id: callId,
+  output,
+});</code></pre></li>
+<li><strong>适配器实际把请求发出去。</strong> 在 <code>node_modules/@earendil-works/pi-ai/dist/api/openai-codex-responses.js</code>，第 182 行调用 <code>buildRequestBody()</code>，把转换后的消息放进请求的 <code>input</code>；第 208 行是 WebSocket 路径，第 277～283 行是 HTTP/SSE 路径。下面是 HTTP 路径的关键部分：
+<pre><code>response = await (options?.fetch ?? globalThis.fetch)(resolveCodexUrl(model.baseUrl), {
+  method: "POST",
+  headers: sseHeaders,
+  body: sseBody,
+  signal: combinedSignal.signal,
+});</code></pre></li>
+</ol>
+<div class="note"><strong>把箭头读成一句话：</strong>MCP 返回 diff → Pi 创建 <code>toolResult</code> 并放入上下文 → 适配器转换为 <code>function_call_output</code> → Pi 发起下一次模型请求。不是 MCP 直接把结果发给模型，也不是监听函数发的。</div>
+
+<h3>⑦ 检查结论 → Extension → 预览、确认、保存</h3>
+<p><a href=".pi/extensions/release-lab.ts"><code>release-lab.ts</code></a> · <code>agent_end</code> 的报告门槛（省略正文和格式组装）</p>
+<pre><code>const finished = result?.stopReason === "stop" &amp;&amp; !!text;
+const verified = finished &amp;&amp; required.every(
+  (tool) =&gt; run?.evidence.get(tool) === "完整"
+);
+const body = verified ? text : "## 结论\n\n未验证：缺少完整的 Git 证据，或模型未正常结束。…";
+// … 用 body 和工具证据组成 last.report</code></pre>
+<p><code>finished</code> 表示模型正常返回了正文；<code>verified</code> 还要求两个工具都拿到完整证据。满足这个门槛才采用模型的文字，但<strong>采用报告正文不等于批准发布</strong>。</p>
+<p>最后，只有你手动运行 <code>/release-report</code> 并确认，才执行写入：</p>
+<pre><code>const report = last.report;
+const confirmation = await ctx.ui.editor("报告预览（Esc 取消，提交预览后再确认保存原稿）", report);
+if (confirmation === undefined || !await ctx.ui.confirm("保存报告", "将预览原稿保存到本项目的 reports/？")) return;
+// … 创建并检查目录、生成文件名
+writeFileSync(join(folder, name), report, { flag: "wx", mode: 0o600 });</code></pre>
+<p><code>await</code> 会等你完成交互；取消后直接 <code>return</code>，不会执行写入。写入的是 <code>report</code> 原稿；<code>wx</code> 表示同名文件如果已存在就报错，不覆盖。<code>/release-trace</code> 则只读 <code>run.trace</code> 或 <code>last.trace</code>，方便回头串起这些事件。</p>
+<div class="note"><strong>记忆口诀：</strong>命令启动流程 → Skill 写规则 → 模型选工具 → Pi 执行和转发 → MCP 读数据 → 扩展把关 → 人确认保存。</div>
+</section>
+
+<section id="source">
+<h2>4. 不用全读：按这个顺序看源码</h2>
+<div class="table-wrap"><table>
+<thead><tr><th scope="col">文件</th><th scope="col">先找哪一段</th></tr></thead>
+<tbody>
+<tr><td><a href=".pi/mcp.json"><code>.pi/mcp.json</code></a></td><td>看 <code>command</code>、<code>args</code> 和 <code>exposure</code>：命令怎么启动、工具怎么暴露。</td></tr>
+<tr><td><a href="mcp/server.mjs"><code>mcp/server.mjs</code></a></td><td>看 <code>ListToolsRequestSchema</code> 对比 <code>CallToolRequestSchema</code>：前者返回说明书，后者才真的执行工具。</td></tr>
+<tr><td><a href="mcp/git.mjs"><code>mcp/git.mjs</code></a></td><td>看 <code>inspect()</code>：固定读取样例仓库，不允许模型传路径；返回文本和表示是否完整的标记。</td></tr>
+<tr><td><a href=".pi/skills/release-check/SKILL.md"><code>SKILL.md</code></a></td><td>看同一个 diff 被要求怎么读，为什么报告一定有「未验证」。</td></tr>
+<tr><td><a href=".pi/extensions/release-lab.ts"><code>release-lab.ts</code></a></td><td>先找 <code>registerCommand("release-check"…)</code>，再跟 <code>tool_call</code>、<code>tool_execution_end</code> 和 <code>agent_end</code>。最后看报告预览和文件写入。</td></tr>
+<tr><td><a href="scripts/smoke-pi.mjs"><code>scripts/smoke-pi.mjs</code></a></td><td>Pi 的 RPC 模式能以 JSON 消息接收命令、返回事件。测试脚本模拟你点确认，也验证取消时不会写报告。</td></tr>
+</tbody></table></div>
+<h3>扩展为什么要记状态？</h3>
+<p>一次检查不是一个同步函数从头跑到底：模型可能调用工具好几次。扩展用 <code>run</code> 暂存本轮证据和时间线；等模型结束才组装成 <code>last</code>，供 <code>/release-report</code> 和 <code>/release-trace</code> 查看。这是内存状态，重启后不会恢复；已保存的 Markdown 文件不受影响。</p>
+</section>
+
+<section id="guards">
+<h2>5. 失败怎么处理？</h2>
+<div class="table-wrap"><table>
+<thead><tr><th scope="col">遇到的情况</th><th scope="col">Release Lab 怎么处理</th></tr></thead>
+<tbody>
+<tr><td>MCP 没连上、工具失败、结果截断，或模型没有正常结束</td><td>缺少完整证据，报告强制写「未验证」，不采用模型写的结论。</td></tr>
+<tr><td>模型想用 Bash 或其他工具补查</td><td>本轮检查由 <code>tool_call</code> 拦截；只允许两个 Git MCP 工具。</td></tr>
+<tr><td>发现未跟踪文件，或没有运行测试</td><td>未跟踪文件可以在 Git 状态里看到，但其内容不在当前 diff 内；测试没运行也不能写「通过」。需要在报告中交代未验证范围。</td></tr>
+<tr><td>预览后取消或不确认</td><td>不会写报告。确认保存时写入的是预览原稿，不是预览框里的临时改动。</td></tr>
+</tbody></table></div>
+<p class="note"><strong>注意：</strong>这是演示流程，不是安全沙箱。MCP 用本地进程读数据，但证据会进入模型请求并发给已配置的模型服务商。不要把有敏感内容的业务仓库直接接进来。</p>
+</section>
+
+<section id="try">
+<h2>6. 自己动手：先跑通，再故意弄坏一次</h2>
+<h3>实验 A：走一遍正常流程</h3>
+<p>如果从零安装，在 Release Lab 目录运行以下命令。项目依赖已经装好、样例已存在时，可从 <code>pi</code> 那行开始。首次打开可能会要求信任当前目录；看过配置后再批准。</p>
+<pre><code>git clone https://github.com/bingyy9/release-lab.git
+cd release-lab
+npm ci
+npm run fixture
+pi --no-extensions -e builtin:mcp -e .pi/extensions/release-lab.ts \
+  --no-context-files --no-skills --skill .pi/skills/release-check/SKILL.md</code></pre>
+<p>在 Pi 中按顺序输入 <code>/mcp</code>、<code>/release-check</code>、<code>/release-trace</code>、<code>/release-report</code>。看看时间线是否先有模型请求，再有 Git 工具调用和结果。报告应该能指出 <code>payment.mjs</code> 的金额校验回归。<code>--no-extensions</code> 也会跳过内置 MCP，所以命令用 <code>-e builtin:mcp</code> 把它显式加回来。</p>
+<h3>实验 B：关掉 MCP 再试</h3>
+<p>退出 Pi，在启动命令最后加 <code>--no-mcp</code>，再跑 <code>/release-check</code> 和 <code>/release-report</code>。应看到「未验证」，而不是凭空得出「检查通过」。这个实验只影响当前启动，不改 MCP 配置。</p>
+<h3>实验 C：和天气请求包对照</h3>
+<p>跑完 <code>/release-check</code> 后输入 <code>/release-requests</code>，可在 Pi 里选一份模型请求查看；同样的 JSON 也在 <code>logs/release-api-*/</code>。第一份请求里找 Git 工具定义，后续请求里找工具调用和结果。扩展在 <code>before_provider_request</code> 里写入 <code>event.payload</code>，不会修改请求。<code>response-01.json</code> 来自对应的 <code>message_end</code>，包含模型最终的工具调用或正文；如果适配器提供流式事件，<code>stream-01.jsonl</code> 则逐行保留解析后的事件。三份文件按编号配对。再对照 <code>/release-trace</code>：<strong>请求回答「发给模型什么」，响应回答「模型回了什么」，时间线回答「Pi 实际做了什么」。</strong>这些文件可能包含提示词、对话和 Git diff，只在本地查看；启动前设置 <code>RELEASE_LAB_LOG_REQUESTS=0</code> 可以关闭收发正文记录。</p>
+<p>自动验证可运行 <code>npm test</code>（不调用模型）、<code>node scripts/smoke-pi.mjs</code> 和 <code>node scripts/smoke-pi.mjs --no-mcp</code>（需要已登录的模型）。具体命令也见 <a href="README.md">README.md</a>。</p>
+</section>
+<footer>Release Lab · 本地学习文档 · 与源码放在同一个目录，浏览器可离线打开。</footer>
+</main></body>
+</html>

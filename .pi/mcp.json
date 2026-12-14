@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "release_lab": {
+      "command": "node",
+      "args": ["mcp/server.mjs"],
+      "exposure": "direct",
+      "timeout": 8,
+      "description": "只读查看 Release Lab 内的 Git 样例仓库。"
+    }
+  }
+}
